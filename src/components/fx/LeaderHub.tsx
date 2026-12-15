@@ -3,15 +3,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ArrowRight } from "lucide-react";
-import type { Trader } from "@/lib/pm";
+import type { BoardRow } from "@/lib/pm";
 import { CATEGORIES } from "@/lib/pm";
 import { SPORTS } from "@/lib/sports";
 import { usd } from "@/lib/format";
 import { Avatar } from "@/components/Avatar";
 import { Verified } from "@/components/desk/ui";
+import { BetLine } from "@/components/desk/Boards";
 import { SplitTitle, Tilt, Counter, Magnetic, EASE } from "./motion";
 
-type Row = Trader & { trades?: number };
+type Row = BoardRow;
 type Sort = "PNL" | "VOLUME";
 
 const MARKETS = CATEGORIES;
@@ -26,7 +27,7 @@ export function LeaderHub({ initial, titled = true, aside }: { initial: Row[]; t
   const [cat, setCat] = useState<string>("overall");
   const [sport, setSport] = useState<string>("all");
   const [sort, setSort] = useState<Sort>("PNL");
-  const cache = useRef(new Map<string, { rows: Row[]; at: number; mode: string }>([["overall|all|PNL", { rows: initial, at: Date.now(), mode: "rank" }]]));
+  const cache = useRef(new Map<string, { rows: Row[]; at: number; mode: string; unsupported?: boolean }>([["overall|all|PNL", { rows: initial, at: Date.now(), mode: "rank" }]]));
   const single = cat === "sports" && sport !== "all";
   const key = `${cat}|${cat === "sports" ? sport : "all"}|${single ? "FLOW" : sort}`;
   const [, force] = useState(0);
@@ -40,9 +41,9 @@ export function LeaderHub({ initial, titled = true, aside }: { initial: Row[]; t
       const qs = single ? `sport=${sport}&w=day&limit=20` : `cat=${cat}&sort=${sort}&w=day&limit=20`;
       try {
         const r = await fetch(`/api/board?${qs}`, { cache: "no-store" });
-        const j = (await r.json()) as { ok: boolean; rows: Row[]; mode: string };
+        const j = (await r.json()) as { ok: boolean; rows: Row[]; mode: string; unsupported?: boolean };
         if (!alive) return;
-        if (j.ok) cache.current.set(key, { rows: j.rows, at: Date.now(), mode: j.mode });
+        if (j.ok) cache.current.set(key, { rows: j.rows, at: Date.now(), mode: j.mode, unsupported: j.unsupported });
       } catch {}
       if (alive) {
         setLoading(false);
@@ -65,7 +66,9 @@ export function LeaderHub({ initial, titled = true, aside }: { initial: Row[]; t
 
   const entry = cache.current.get(key);
   const rows = useMemo(() => entry?.rows ?? [], [entry]);
-  const metric = (r: Row) => (single || sort === "VOLUME" ? r.volume : r.pnl);
+  // 24-hour volume and single sports are counted from the trade feed ("flow")
+  const flow = single || entry?.mode === "flow";
+  const metric = (r: Row) => (flow || sort === "VOLUME" ? r.volume : r.pnl);
   const max = Math.max(...rows.map((r) => Math.abs(metric(r))), 1);
   const top = rows.slice(0, 3);
   const rest = rows.slice(3, 20);
@@ -139,7 +142,11 @@ export function LeaderHub({ initial, titled = true, aside }: { initial: Row[]; t
       {/* the board */}
       <div className="relative mt-8 min-h-[520px]">
         {loading && !entry && <Skeleton />}
-        {entry && rows.length === 0 && <p className="py-20 text-center text-mist">No {marketLabel} traders on the board yet today.</p>}
+        {entry && rows.length === 0 && (
+          <p className="py-20 text-center text-mist">
+            {entry.unsupported ? `Polymarket doesn’t publish 24-hour volume for ${marketLabel}. Switch to “By profit”.` : `No ${marketLabel} traders on the board yet today.`}
+          </p>
+        )}
 
         {top.length > 0 && (
           <div className="grid gap-4 md:grid-cols-3">
@@ -170,10 +177,11 @@ export function LeaderHub({ initial, titled = true, aside }: { initial: Row[]; t
                         </div>
                       </div>
                       <div className="relative mt-10">
-                        <div className={`text-[clamp(30px,3.2vw,44px)] font-semibold leading-none ${single || sort === "VOLUME" ? "text-fg" : metric(t) >= 0 ? "text-stone-hi" : "text-mist"}`}>
-                          <Counter value={metric(t)} sign={!single && sort === "PNL"} />
+                        <div className={`text-[clamp(30px,3.2vw,44px)] font-semibold leading-none ${flow || sort === "VOLUME" ? "text-fg" : metric(t) >= 0 ? "text-stone-hi" : "text-mist"}`}>
+                          <Counter value={metric(t)} sign={!flow && sort === "PNL"} />
                         </div>
-                        <div className="mt-2 text-[13px] text-faint">{single ? `moved in ${t.trades ?? 0} ${t.trades === 1 ? "bet" : "bets"}` : sort === "PNL" ? "profit today" : "traded today"}</div>
+                        <div className="mt-2 text-[13px] text-faint">{flow ? `moved in ${t.trades ?? 0} ${t.trades === 1 ? "bet" : "bets"} today` : sort === "PNL" ? "profit today" : "traded today"}</div>
+                        <BetLine bet={t.bet} className="mt-3 text-[13.5px]" />
                         <div className="mt-5 h-[4px] overflow-hidden rounded-full bg-sea/70">
                           <motion.div
                             className="h-full rounded-full bg-stone-hi"
@@ -209,6 +217,7 @@ export function LeaderHub({ initial, titled = true, aside }: { initial: Row[]; t
                     <Avatar src={t.image} seed={t.address} name={t.name} size={32} />
                     <span className="min-w-0">
                       <span className="block truncate text-[15px] text-fg transition-transform duration-200 group-hover:translate-x-1">{t.name}</span>
+                      <BetLine bet={t.bet} className="text-[12.5px]" />
                       <span className="mt-1.5 block h-[3px] overflow-hidden rounded-full bg-reef">
                         <motion.span
                           className="block h-full rounded-full bg-stone"
@@ -218,8 +227,8 @@ export function LeaderHub({ initial, titled = true, aside }: { initial: Row[]; t
                         />
                       </span>
                     </span>
-                    <span className={`fig text-right text-[15px] font-semibold ${single || sort === "VOLUME" ? "text-fg" : metric(t) >= 0 ? "text-stone-hi" : "text-mist"}`}>
-                      {usd(metric(t), { sign: !single && sort === "PNL" })}
+                    <span className={`fig text-right text-[15px] font-semibold ${flow || sort === "VOLUME" ? "text-fg" : metric(t) >= 0 ? "text-stone-hi" : "text-mist"}`}>
+                      {usd(metric(t), { sign: !flow && sort === "PNL" })}
                     </span>
                   </Link>
                 </motion.li>

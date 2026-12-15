@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { ArrowDown } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
-import type { Trader, FlowRow } from "@/lib/pm";
+import type { BoardRow, Trader, FlowRow } from "@/lib/pm";
 import { usd } from "@/lib/format";
 import { Avatar } from "@/components/Avatar";
 import { Empty, Verified, Pnl } from "./ui";
@@ -36,7 +36,7 @@ export function MiniBoard({ rows }: { rows: Trader[] | null }) {
 }
 
 /** The full leaderboard. Sortable by profit or volume through the header links. */
-export function TraderTable({ rows, sort, sortHrefs, skip = 0 }: { rows: Trader[]; sort: "PNL" | "VOLUME"; sortHrefs: { PNL: string; VOLUME: string }; skip?: number }) {
+export function TraderTable({ rows, sort, sortHrefs, skip = 0 }: { rows: BoardRow[]; sort: "PNL" | "VOLUME"; sortHrefs: { PNL: string; VOLUME: string }; skip?: number }) {
   const reduce = useReducedMotion();
   if (!rows.length) return <Empty>Polymarket didn’t return data for this board. Try another window or refresh in a moment.</Empty>;
   const max = Math.max(...rows.map((r) => Math.abs(sort === "PNL" ? r.pnl : r.volume)), 1);
@@ -45,7 +45,7 @@ export function TraderTable({ rows, sort, sortHrefs, skip = 0 }: { rows: Trader[
       <thead>
         <tr className="text-[12.5px] text-faint">
           <th className="whitespace-nowrap w-[52px] px-3 sm:w-[72px] py-2.5 sm:px-4 font-normal">Rank</th>
-          <th className="whitespace-nowrap px-3 py-2.5 sm:px-4 font-normal">Trader</th>
+          <th className="whitespace-nowrap px-3 py-2.5 sm:px-4 font-normal">Trader and biggest recent bet</th>
           <th className="whitespace-nowrap w-[26%] px-3 py-2.5 sm:px-4 font-normal max-md:hidden" aria-hidden />
           <SortTh active={sort === "PNL"} href={sortHrefs.PNL}>
             Profit
@@ -81,7 +81,7 @@ export function TraderTable({ rows, sort, sortHrefs, skip = 0 }: { rows: Trader[
                       <span className={`truncate group-hover:underline ${podium ? "text-[16px] font-semibold" : "text-[14.5px] font-semibold"} text-fg`}>{t.name}</span>
                       {t.verified && <Verified />}
                     </span>
-                    <span className="block truncate text-[12.5px] text-faint">{t.x ? `@${t.x}` : `${t.address.slice(0, 6)}…${t.address.slice(-4)}`}</span>
+                    <BetLine bet={t.bet} fallback={t.x ? `@${t.x}` : `${t.address.slice(0, 6)}…${t.address.slice(-4)}`} />
                   </span>
                 </Link>
               </td>
@@ -157,5 +157,15 @@ export function FlowTable({ rows, offset = 0 }: { rows: FlowRow[]; offset?: numb
         ))}
       </tbody>
     </table>
+  );
+}
+
+/** "$129.8K on Steelers vs. Jaguars" under a trader's name; falls back to their handle when no recent bet is known. */
+export function BetLine({ bet, fallback = "", className = "text-[12.5px]" }: { bet?: { usd: number; title: string }; fallback?: string; className?: string }) {
+  if (!bet || !bet.usd) return fallback ? <span className={`block truncate text-faint ${className}`}>{fallback}</span> : null;
+  return (
+    <span className={`block truncate text-faint ${className}`}>
+      <span className="fig text-mist">{usd(bet.usd)}</span> on {bet.title || "—"}
+    </span>
   );
 }

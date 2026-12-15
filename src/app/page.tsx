@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { bigTrades, leaderboard } from "@/lib/pm";
+import { bigTrades, board } from "@/lib/pm";
 import { usd, cents, pmMarket } from "@/lib/format";
 import { ScrollIntro } from "@/components/ScrollIntro";
 import { HomeLive } from "@/components/desk/Whales";
@@ -16,7 +16,7 @@ export const revalidate = 30;
 export default async function Home() {
   const [feed, today, pod] = await Promise.all([
     bigTrades(10_000, 80, 10),
-    leaderboard({ period: "day", category: "overall", sort: "PNL", limit: 20 }),
+    board({ win: "day", category: "overall", sort: "PNL", limit: 20 }),
     podConsensus(15).catch(() => []),
   ]);
   const trades = feed ?? [];
@@ -48,7 +48,7 @@ export default async function Home() {
           <SplitTitle as="h2" text="Top traders today" hiLast className="mega relative z-10 text-[clamp(52px,9.5vw,156px)] text-fg" />
         </div>
         <div className="mt-6">
-          <LeaderHub initial={today ?? []} titled={false} />
+          <LeaderHub initial={today?.rows ?? []} titled={false} />
         </div>
       </div>
 

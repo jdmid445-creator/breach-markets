@@ -339,3 +339,80 @@ export function displayName(name: string | undefined, addr: string) {
 export function short(addr: string) {
   return addr && addr.length > 10 ? `${addr.slice(0, 6)}…${addr.slice(-4)}` : addr || "anon";
 }
+
+/* ---------------- Boards (one entry point for every leaderboard cut) ---------------- */
+
+export type Win = "hour" | Period;
+export type Bet = { usd: number; title: string };
+export type BoardRow = Trader & { trades?: number; bet?: Bet };
+export type Board = {
+  /** rank: Polymarket's own leaderboard. flow: money moved in $1K+ bets, from the trade feed. */
+  mode: "rank" | "flow";
+  rows: BoardRow[];
+  flow?: FlowRow[];
+  /** true when the trade feed can't be split into this market */
+  unsupported?: boolean;
+};
+
+const SPAN: Record<Win, number> = { hour: 3600, day: 86400, week: 7 * 86400, month: 30 * 86400, all: 30 * 86400 };
+/** Markets the trade feed can be split into (it carries no category, so they come from the classifier). */
+const FEED_MARKETS = ["overall", "sports", "politics", "crypto"];
+
+function inMarket(t: Trade, category: string, sport?: string) {
+  if (sport) return t.bucket === sport;
+  if (category === "overall") return true;
+  if (category === "sports") return !["politics", "crypto", "other"].includes(t.bucket);
+  return t.bucket === category;
+}
+
+/**
+ * Polymarket publishes profit for 24H/7D/30D/all time and volume for 7D and
+ * longer. It publishes nothing for the last hour, for 24-hour volume, or for
+ * a single sport, so those cuts are ranked from the trade feed instead.
+ */
+export async function board(opts: { win: Win; category: string; sort: SortBy; sport?: string; limit?: number }): Promise<Board | null> {
+  const { win, category, sort, sport } = opts;
+  const limit = opts.limit ?? 100;
+  const now = Math.floor(Date.now() / 1000);
+  const flowMode = Boolean(sport) || win === "hour" || (win === "day" && sort === "VOLUME");
+
+  if (flowMode) {
+    if (!sport && !FEED_MARKETS.includes(category)) return { mode: "flow", rows: [], flow: [], unsupported: true };
+    const trades = await tradesSince(1000, now - SPAN[win], win === "hour" ? 3 : win === "day" ? 10 : 8);
+    const flow = flowBoard(trades.filter((t) => inMarket(t, category, sport))).slice(0, limit);
+    const rows: BoardRow[] = flow.map((r, i) => ({
+      rank: i + 1,
+      address: r.address,
+      name: r.name,
+      image: r.image,
+      x: "",
+      verified: false,
+      pnl: 0,
+      volume: r.bought + r.sold,
+      trades: r.trades,
+      bet: { usd: r.biggest, title: r.lastTitle },
+    }));
+    return { mode: "flow", rows, flow };
+  }
+
+  const ranked = await leaderboard({ period: win as Period, category, sort, limit });
+  if (!ranked) return null;
+  // Biggest recent bet for each trader: first from the last day of the feed, then,
+  // for the leaders the feed missed, from their own recent trades.
+  const feed = await tradesSince(1000, now - 86400, 4).catch(() => [] as Trade[]);
+  const best = new Map<string, Bet>();
+  for (const t of feed) {
+    const k = t.wallet.toLowerCase();
+    const b = best.get(k);
+    if (!b || t.usd > b.usd) best.set(k, { usd: t.usd, title: t.title });
+  }
+  const missing = ranked.filter((r) => !best.has(r.address.toLowerCase())).slice(0, 24);
+  await Promise.all(
+    missing.map(async (r) => {
+      const own = await userTrades(r.address, 50).catch(() => [] as Trade[]);
+      const top = own.reduce<Trade | null>((m, t) => (!m || t.usd > m.usd ? t : m), null);
+      if (top && top.usd > 0) best.set(r.address.toLowerCase(), { usd: top.usd, title: top.title });
+    }),
+  );
+  return { mode: "rank", rows: ranked.map((r) => ({ ...r, bet: best.get(r.address.toLowerCase()) })) };
+}

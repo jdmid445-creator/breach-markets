@@ -13,6 +13,7 @@ import { Nav } from "@/components/Nav";
 import { Footer } from "@/components/Footer";
 import { DeepBackground } from "@/components/fx/DeepBackground";
 import { CursorFx } from "@/components/fx/CursorFx";
+import { WhaleToasts } from "@/components/fx/WhaleToasts";
 import { CommandPalette } from "@/components/desk/CommandPalette";
 
 export const metadata: Metadata = {
@@ -47,6 +48,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <main>{children}</main>
         <Footer />
         <CommandPalette />
+        <WhaleToasts />
         <CursorFx />
       </body>
     </html>

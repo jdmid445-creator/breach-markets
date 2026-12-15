@@ -3,9 +3,10 @@ import Link from "next/link";
 import { motion, useReducedMotion } from "motion/react";
 import { Avatar } from "@/components/Avatar";
 import { Verified } from "@/components/desk/ui";
+import { BetLine } from "@/components/desk/Boards";
 import { Tilt, Counter, EASE } from "./motion";
 
-type P = { address: string; name: string; image: string; verified?: boolean; value: number; sub: string };
+type P = { address: string; name: string; image: string; verified?: boolean; value: number; sub: string; bet?: { usd: number; title: string } };
 
 /** The top three, as tilting cards with their figure counting up. */
 export function Podium({ rows, signed = false, label }: { rows: P[]; signed?: boolean; label: string }) {
@@ -42,6 +43,7 @@ export function Podium({ rows, signed = false, label }: { rows: P[]; signed?: bo
                   <Counter value={t.value} sign={signed} />
                 </div>
                 <div className="mt-2 text-[13px] text-faint">{t.sub}</div>
+                <BetLine bet={t.bet} className="mt-3 text-[13.5px]" />
                 <div className="mt-5 h-[4px] overflow-hidden rounded-full bg-sea/70">
                   <motion.div
                     className="h-full rounded-full bg-stone-hi"

@@ -1,7 +1,7 @@
-import { CATEGORIES, leaderboard, tradesSince, flowBoard, type Period, type SortBy } from "@/lib/pm";
+import { CATEGORIES, board as getBoard, type SortBy } from "@/lib/pm";
 import { SPORTS } from "@/lib/sports";
 import { TraderTable, FlowTable } from "@/components/desk/Boards";
-import { PageHeader } from "@/components/desk/ui";
+import { PageHeader, Empty } from "@/components/desk/ui";
 import { Tabs, Segmented } from "@/components/desk/Tabs";
 import { Podium } from "@/components/fx/Podium";
 
@@ -32,29 +32,29 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
     return `/leaderboard?${qs}`;
   };
 
-  // Flow mode: 1H or a single sport. Polymarket only ranks profit for day/week/month/all
-  // and one combined sports bucket, so these cuts rank who moved the most money instead.
-  const flowMode = win === "hour" || Boolean(sport);
+  // Polymarket ranks profit for 24H and longer and volume for 7D and longer.
+  // The last hour, 24-hour volume and single sports are ranked from the trade
+  // feed instead (who moved the most money); board() decides which.
   const winInfo = WINDOWS.find((w) => w.id === win)!;
   const scope = sport ? SPORTS.find((s) => s.id === sport)!.label : CATEGORIES.find((c) => c.id === cat)!.label;
+  const data = await getBoard({ win, category: cat, sort, sport, limit: 100 });
+  const flowOnly = win === "hour" || Boolean(sport);
   let board: React.ReactNode;
   let note: string;
 
-  if (flowMode) {
-    const span = win === "hour" ? 3600 : win === "day" ? 86400 : win === "week" ? 7 * 86400 : 30 * 86400;
-    const since = Math.floor(Date.now() / 1000) - span;
-    const trades = await tradesSince(1000, since, win === "hour" ? 3 : 6);
-    const filtered = trades.filter((t) =>
-      sport ? t.bucket === sport : cat === "overall" ? true : cat === "sports" ? SPORTS.some((s) => s.id === t.bucket) : t.bucket === cat,
-    );
-    const flow = flowBoard(filtered).slice(0, 100);
-    board = (
+  if (data?.mode === "flow") {
+    const flow = data.flow ?? [];
+    board = data.unsupported ? (
+      <Empty>
+        Polymarket doesn’t publish {win === "hour" ? "a 1-hour board" : "24-hour volume"} for {scope}. Try {win === "hour" ? "24H" : "profit, or 7D"}.
+      </Empty>
+    ) : (
       <>
         {flow.length >= 3 && (
           <div className="mb-8">
             <Podium
               label={scope}
-              rows={flow.slice(0, 3).map((r) => ({ address: r.address, name: r.name, image: r.image, value: r.bought + r.sold, sub: `moved in ${r.trades} ${r.trades === 1 ? "bet" : "bets"}` }))}
+              rows={flow.slice(0, 3).map((r) => ({ address: r.address, name: r.name, image: r.image, value: r.bought + r.sold, sub: `moved in ${r.trades} ${r.trades === 1 ? "bet" : "bets"}`, bet: { usd: r.biggest, title: r.lastTitle } }))}
             />
           </div>
         )}
@@ -63,9 +63,9 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
         </div>
       </>
     );
-    note = `Who moved the most money in $1K+ bets over ${winInfo.long}. Polymarket doesn’t publish profit for this cut, so this shows who’s acting, not yet who’s right.`;
+    note = `Who moved the most money in $1K+ bets over ${winInfo.long}. Polymarket doesn’t publish ${flowOnly ? "profit" : "24-hour volume"} for this cut, so this is counted from the live trade feed.`;
   } else {
-    const rows = (await leaderboard({ period: win as Period, category: cat, sort, limit: 100 })) ?? [];
+    const rows = data?.rows ?? [];
     board = (
       <>
         {rows.length >= 3 && (
@@ -73,7 +73,7 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
             <Podium
               label={scope}
               signed={sort === "PNL"}
-              rows={rows.slice(0, 3).map((t) => ({ address: t.address, name: t.name, image: t.image, verified: t.verified, value: sort === "PNL" ? t.pnl : t.volume, sub: sort === "PNL" ? `profit, ${winInfo.long}` : `volume, ${winInfo.long}` }))}
+              rows={rows.slice(0, 3).map((t) => ({ address: t.address, name: t.name, image: t.image, verified: t.verified, value: sort === "PNL" ? t.pnl : t.volume, sub: sort === "PNL" ? `profit, ${winInfo.long}` : `volume, ${winInfo.long}`, bet: t.bet }))}
             />
           </div>
         )}
@@ -100,7 +100,7 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
         )}
         <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3">
           <Segmented id="win" label="Window" items={WINDOWS.map((w) => ({ href: href({ w: w.id }), label: w.label, active: w.id === win }))} />
-          {!flowMode && (
+          {!flowOnly && (
             <Segmented
               id="sort"
               label="Rank by"
