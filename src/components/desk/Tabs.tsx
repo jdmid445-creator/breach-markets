@@ -63,3 +63,29 @@ export function Segmented({ id, items, label }: { id: string; items: Item[]; lab
     </div>
   );
 }
+
+/** A sideways-scrolling row of pills for a longer, changing list (games). Each can carry a small figure. */
+export function Chips({ items, label }: { items: (Item & { meta?: string })[]; label: string }) {
+  return (
+    <nav aria-label={label} className="-mx-5 overflow-x-auto px-5 md:mx-0 md:px-0">
+      <ul className="flex min-w-max items-center gap-2">
+        <li className="pr-1 text-[13px] text-faint">{label}</li>
+        {items.map((it) => (
+          <li key={it.href}>
+            <Link
+              href={it.href}
+              scroll={false}
+              aria-current={it.active ? "true" : undefined}
+              className={`press flex h-9 items-center gap-2 rounded-full border px-3.5 text-[13.5px] ${
+                it.active ? "border-stone-hi bg-stone-hi font-semibold text-sea" : "border-hair bg-shoal/60 text-mist hover:border-hair-2 hover:text-fg"
+              }`}
+            >
+              {it.label}
+              {it.meta && <span className={`fig text-[12.5px] ${it.active ? "text-sea/70" : "text-faint"}`}>{it.meta}</span>}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}

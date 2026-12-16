@@ -1,8 +1,9 @@
-import { CATEGORIES, board as getBoard, type SortBy } from "@/lib/pm";
+import { CATEGORIES, board as getBoard, gameBoard, isGameSlug, type Game, type SortBy } from "@/lib/pm";
+import { usd } from "@/lib/format";
 import { SPORTS } from "@/lib/sports";
 import { TraderTable, FlowTable } from "@/components/desk/Boards";
 import { PageHeader, Empty } from "@/components/desk/ui";
-import { Tabs, Segmented } from "@/components/desk/Tabs";
+import { Tabs, Segmented, Chips } from "@/components/desk/Tabs";
 import { Podium } from "@/components/fx/Podium";
 
 export const dynamic = "force-dynamic";
@@ -25,8 +26,11 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
   const sort: SortBy = sp.sort === "VOLUME" ? "VOLUME" : "PNL";
   const sport = cat === "sports" ? SPORTS.find((s) => s.id === sp.sport)?.id : undefined;
 
+  // one game: every market on a single match (moneyline, spread, totals, props)
+  const gameSlug = cat === "sports" && sp.game && isGameSlug(sp.game) ? sp.game : undefined;
+
   const href = (patch: Record<string, string | undefined>) => {
-    const next = { cat, w: win, sort, sport, ...patch };
+    const next = { cat, w: win, sort, sport, game: gameSlug, ...patch };
     const qs = new URLSearchParams();
     Object.entries(next).forEach(([k, v]) => v && qs.set(k, v));
     return `/leaderboard?${qs}`;
@@ -37,12 +41,39 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
   // feed instead (who moved the most money); board() decides which.
   const winInfo = WINDOWS.find((w) => w.id === win)!;
   const scope = sport ? SPORTS.find((s) => s.id === sport)!.label : CATEGORIES.find((c) => c.id === cat)!.label;
-  const data = await getBoard({ win, category: cat, sort, sport, limit: 100 });
-  const flowOnly = win === "hour" || Boolean(sport);
+  // games only exist in the trade feed, which reaches back about a day
+  const gameWin = win === "hour" ? "hour" : "day";
+  const gb = cat === "sports" ? await gameBoard({ win: gameWin, sport, game: gameSlug, limit: 100 }) : null;
+  const games: Game[] = gb?.games.slice(0, 14) ?? [];
+  const game = gb?.game ?? null;
+  if (game && !games.some((g) => g.slug === game.slug)) games.push(game);
+  const data = game ? null : await getBoard({ win, category: cat, sort, sport, limit: 100 });
+  const flowOnly = win === "hour" || Boolean(sport) || Boolean(game);
   let board: React.ReactNode;
   let note: string;
 
-  if (data?.mode === "flow") {
+  if (game && gb) {
+    const flow = gb.flow;
+    const longWin = gameWin === "hour" ? "the last hour" : "the last 24 hours";
+    board = flow.length ? (
+      <>
+        {flow.length >= 3 && (
+          <div className="mb-8">
+            <Podium
+              label={game.name}
+              rows={flow.slice(0, 3).map((r) => ({ address: r.address, name: r.name, image: r.image, value: r.bought + r.sold, sub: `on this game in ${r.trades} ${r.trades === 1 ? "bet" : "bets"}`, bet: { usd: r.biggest, title: r.lastTitle } }))}
+            />
+          </div>
+        )}
+        <div className="overflow-x-auto">
+          <FlowTable rows={flow.length >= 3 ? flow.slice(3) : flow} offset={flow.length >= 3 ? 3 : 0} />
+        </div>
+      </>
+    ) : (
+      <Empty>No $1K+ bets on {game.name} in {longWin}. Try 24H.</Empty>
+    );
+    note = `Who has the most money on ${game.name} over ${longWin}, across every market on the game: winner, spread, totals and props. Counted from $1K+ bets in the live trade feed; each trader’s biggest single bet is under their name.`;
+  } else if (data?.mode === "flow") {
     const flow = data.flow ?? [];
     board = data.unsupported ? (
       <Empty>
@@ -87,19 +118,30 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
 
   return (
     <>
-      <PageHeader title={`${scope} leaderboard`} sub={note}>
-        <Tabs id="cat" label="Market" items={CATEGORIES.map((c) => ({ href: href({ cat: c.id, sport: undefined }), label: c.label, active: c.id === cat }))} />
+      <PageHeader title={game ? `${game.name} bettors` : `${scope} leaderboard`} sub={note}>
+        <Tabs id="cat" label="Market" items={CATEGORIES.map((c) => ({ href: href({ cat: c.id, sport: undefined, game: undefined }), label: c.label, active: c.id === cat }))} />
         {cat === "sports" && (
           <div className="mt-3">
             <Tabs
               id="sport"
               label="Sport"
-              items={[{ href: href({ sport: undefined }), label: "All sports", active: !sport }, ...SPORTS.map((x) => ({ href: href({ sport: x.id }), label: x.label, active: x.id === sport }))]}
+              items={[{ href: href({ sport: undefined, game: undefined }), label: "All sports", active: !sport }, ...SPORTS.map((x) => ({ href: href({ sport: x.id, game: undefined }), label: x.label, active: x.id === sport }))]}
+            />
+          </div>
+        )}
+        {cat === "sports" && games.length > 0 && (
+          <div className="mt-4">
+            <Chips
+              label="Game"
+              items={[
+                { href: href({ game: undefined }), label: "All games", active: !game },
+                ...games.map((g) => ({ href: href({ game: g.slug, w: gameWin }), label: g.name, meta: usd(g.total), active: g.slug === game?.slug })),
+              ]}
             />
           </div>
         )}
         <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3">
-          <Segmented id="win" label="Window" items={WINDOWS.map((w) => ({ href: href({ w: w.id }), label: w.label, active: w.id === win }))} />
+          <Segmented id="win" label="Window" items={WINDOWS.filter((w) => !game || w.id === "hour" || w.id === "day").map((w) => ({ href: href({ w: w.id }), label: w.label, active: w.id === (game ? gameWin : win) }))} />
           {!flowOnly && (
             <Segmented
               id="sort"
@@ -112,7 +154,7 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
           )}
         </div>
       </PageHeader>
-      <div key={`${cat}-${win}-${sort}-${sport ?? ""}`} className="mx-auto max-w-[1360px] px-5 md:px-8">
+      <div key={`${cat}-${win}-${sort}-${sport ?? ""}-${gameSlug ?? ""}`} className="mx-auto max-w-[1360px] px-5 md:px-8">
         {board}
       </div>
     </>

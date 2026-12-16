@@ -416,3 +416,51 @@ export async function board(opts: { win: Win; category: string; sort: SortBy; sp
   );
   return { mode: "rank", rows: ranked.map((r) => ({ ...r, bet: best.get(r.address.toLowerCase()) })) };
 }
+
+/* ---------------- Games (every market on one match: moneyline, spread, totals, props) ---------------- */
+
+export type Game = { slug: string; name: string; sport: string; total: number; bets: number };
+
+/** Polymarket files every market for one match under an event slug like nba-den-por-2026-12-15. */
+const GAME_SLUG = /^[a-z0-9]+-[a-z0-9]+-[a-z0-9]+-\d{4}-\d{2}-\d{2}$/;
+export const isGameSlug = (s: string) => GAME_SLUG.test(s);
+
+/** "Nuggets vs. Trail Blazers: O/U 232.5" -> "Nuggets vs. Trail Blazers"; "Spread: …" has no match name. */
+function matchName(title: string) {
+  if (/^spread:/i.test(title)) return "";
+  const head = title.split(":")[0].trim();
+  return /\bvs\.?\b/i.test(head) ? head : "";
+}
+
+/** Games with $1K+ bets in the feed, biggest first. */
+export function gamesIn(trades: Trade[], sport?: string): Game[] {
+  const m = new Map<string, Game>();
+  for (const t of trades) {
+    if (!isGameSlug(t.eventSlug) || ["politics", "crypto", "other"].includes(t.bucket)) continue;
+    if (sport && t.bucket !== sport) continue;
+    const g = m.get(t.eventSlug) ?? { slug: t.eventSlug, name: "", sport: t.bucket, total: 0, bets: 0 };
+    g.total += t.usd;
+    g.bets += 1;
+    if (!g.name) g.name = matchName(t.title);
+    m.set(t.eventSlug, g);
+  }
+  return [...m.values()]
+    .map((g) => ({ ...g, name: g.name || g.slug.split("-").slice(1, 3).join(" vs ").toUpperCase() }))
+    .sort((a, b) => b.total - a.total);
+}
+
+/**
+ * Who has the most money on one game, across every market on it. Each row's
+ * "biggest bet" names the side and the market ("Under · Spurs vs. Cavaliers: O/U 228.5").
+ */
+export async function gameBoard(opts: { win: "hour" | "day"; sport?: string; game?: string; limit?: number }): Promise<{ games: Game[]; game: Game | null; flow: FlowRow[] }> {
+  const now = Math.floor(Date.now() / 1000);
+  // the picker always lists the last 24 hours of games, whatever window the board uses
+  const day = await tradesSince(1000, now - 86400, 10);
+  const games = gamesIn(day, opts.sport);
+  const game = games.find((g) => g.slug === opts.game) ?? null;
+  if (!game) return { games, game: null, flow: [] };
+  const since = now - SPAN[opts.win];
+  const mine = day.filter((t) => t.eventSlug === game.slug && t.ts >= since).map((t) => ({ ...t, title: t.outcome ? `${t.outcome} · ${t.title}` : t.title }));
+  return { games, game, flow: flowBoard(mine).slice(0, opts.limit ?? 100) };
+}
