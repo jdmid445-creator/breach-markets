@@ -425,11 +425,13 @@ export type Game = { slug: string; name: string; sport: string; total: number; b
 const GAME_SLUG = /^[a-z0-9]+-[a-z0-9]+-[a-z0-9]+-\d{4}-\d{2}-\d{2}$/;
 export const isGameSlug = (s: string) => GAME_SLUG.test(s);
 
-/** "Nuggets vs. Trail Blazers: O/U 232.5" -> "Nuggets vs. Trail Blazers"; "Spread: …" has no match name. */
+/**
+ * The match name out of a market title: "Nuggets vs. Trail Blazers: O/U 232.5" and
+ * "M15 Singapore: Duckhee Lee vs Calvin Mueller" both carry it in one part; "Spread: …" has none.
+ */
 function matchName(title: string) {
   if (/^spread:/i.test(title)) return "";
-  const head = title.split(":")[0].trim();
-  return /\bvs\.?\b/i.test(head) ? head : "";
+  return title.split(":").map((p) => p.trim()).find((p) => /\bvs\.?\s/i.test(p)) ?? "";
 }
 
 /** Games with $1K+ bets in the feed, biggest first. */
